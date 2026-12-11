@@ -26,6 +26,7 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
       JWT_SECRET: ci-secret-key-with-sufficient-length-for-hs256
       PAYMENT_WEBHOOK_SECRET: ci-webhook-secret
+      RATE_LIMIT_PER_MINUTE: "1000"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

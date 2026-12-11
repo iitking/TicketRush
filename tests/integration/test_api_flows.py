@@ -331,3 +331,25 @@ async def test_catalog_refresh_bookings_and_revenue_report(
     )
     assert report.status_code == 200
     assert report.json()["confirmed_bookings"] == 1
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_exceeded(client: AsyncClient, monkeypatch):
+    from app.core.redis import get_redis_client
+
+    try:
+        await get_redis_client().ping()
+    except Exception:
+        pytest.skip("Redis not running locally")
+
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 2)
+    for _ in range(2):
+        await client.post(
+            "/api/v1/auth/login",
+            json={"email": "nobody@test.com", "password": "wrong"},
+        )
+    res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "nobody@test.com", "password": "wrong"},
+    )
+    assert res.status_code == 429

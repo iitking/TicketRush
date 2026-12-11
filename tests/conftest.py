@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import settings
+from app.core.redis import get_redis_client
 from app.core.security import create_access_token, hash_password
 from app.db.base import Base
 from app.db.session import get_db
@@ -43,6 +44,11 @@ async def db_session(test_engine) -> AsyncGenerator[AsyncSession, None]:
                 "TRUNCATE TABLE payments, show_seats, bookings, shows, events, seats, halls, venues, users CASCADE"
             )
         )
+
+    try:
+        await get_redis_client().flushdb()
+    except Exception:
+        pass
 
 
 @pytest_asyncio.fixture
