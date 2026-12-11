@@ -258,3 +258,76 @@ async def test_admin_cancel_show(
     seats = (await client.get(f"/api/v1/shows/{show_id}/seats")).json()
     target = next(s for s in seats if s["id"] == seat_id)
     assert target["status"] == "AVAILABLE"
+
+
+@pytest.mark.asyncio
+async def test_catalog_refresh_bookings_and_revenue_report(
+    client: AsyncClient, admin_token: str, seeded_show: dict
+):
+    # Register + login + refresh
+    await client.post(
+        "/api/v1/auth/register",
+        json={"name": "Bob", "email": "bob@test.com", "password": "Password@123"},
+    )
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "bob@test.com", "password": "Password@123"},
+    )
+    assert login.status_code == 200
+    refresh_token = login.json()["refresh_token"]
+
+    refreshed = await client.post(
+        "/api/v1/auth/refresh",
+        json={"refresh_token": refresh_token},
+    )
+    assert refreshed.status_code == 200
+    bob_token = refreshed.json()["access_token"]
+
+    # Catalog endpoints
+    events = await client.get("/api/v1/events?city=Bengaluru&category=MOVIE&q=Test")
+    assert events.status_code == 200
+    assert events.json()["total"] == 1
+
+    event_id = seeded_show["event"]["id"]
+    show_id = seeded_show["show"]["id"]
+    assert (await client.get(f"/api/v1/events/{event_id}")).status_code == 200
+    assert (await client.get(f"/api/v1/events/{event_id}/shows?city=Bengaluru")).status_code == 200
+    assert (await client.get(f"/api/v1/shows/{show_id}")).status_code == 200
+
+    # Create + confirm booking, then check GET /bookings and admin revenue report
+    seat_id = seeded_show["seats"][0]["id"]
+    b = await client.post(
+        "/api/v1/bookings",
+        headers={"Authorization": f"Bearer {bob_token}", "Idempotency-Key": str(uuid.uuid4())},
+        json={"show_id": show_id, "show_seat_ids": [seat_id]},
+    )
+    assert b.status_code == 201
+    booking = b.json()
+
+    raw, sig = _sign(
+        {
+            "booking_id": booking["id"],
+            "provider_payment_id": f"pay_{uuid.uuid4().hex[:10]}",
+            "status": "SUCCESS",
+            "amount": booking["total_amount"],
+        }
+    )
+    wh = await client.post(
+        "/api/v1/payments/webhook",
+        content=raw,
+        headers={"X-Signature": sig, "Content-Type": "application/json"},
+    )
+    assert wh.status_code == 200
+
+    my_bookings = await client.get(
+        "/api/v1/bookings", headers={"Authorization": f"Bearer {bob_token}"}
+    )
+    assert my_bookings.status_code == 200
+    assert my_bookings.json()["total"] == 1
+
+    report = await client.get(
+        "/api/v1/admin/reports/revenue",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert report.status_code == 200
+    assert report.json()["confirmed_bookings"] == 1
